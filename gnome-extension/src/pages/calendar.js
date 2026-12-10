@@ -653,7 +653,6 @@ export const CalendarPage = GObject.registerClass({
 
     /** The forecast at the bottom of the calendar, from what the service has now. */
     _syncWeather() {
-        const view = this._weather.view;
         this._weatherList.visible = false;
         this._renderWeather();
         this._noEventsInline.visible = (this._eventCount ?? 0) === 0 && this._weatherList.visible;
