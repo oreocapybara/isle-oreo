@@ -13,9 +13,7 @@ import {timerColor} from './compact.js';
 import {VERTICAL, iconSize, onUiScale, px, uiScale} from './compat.js';
 import * as Format from './format.js';
 import {tallPageHeight} from './notificationRules.js';
-import {HEADER_ORDER, pageOrder} from './pageOrder.js';
 import * as Playback from './playback.js';
-import {SystemStatus} from './systemStatus.js';
 import {watchClock} from './wallClock.js';
 import {Bars, PrivacyDots, RecordingDot, Ring, easeTo, fence, icon, iconButton, label, slideBy} from './widgets.js';
 
@@ -48,8 +46,8 @@ const TABS = {
     calendar: {icon: 'isle-calendar', label: 'Calendar'},
     apps: {icon: 'isle-apps', label: 'Apps'},
     devices: {icon: 'isle-headphones', label: 'Devices'},
-    quick: {icon: 'isle-quick', label: 'Quick Settings'},
     usage: {icon: 'isle-gauge', label: 'Usage'},
+    system: {icon: 'computer-symbolic', filled: 'computer-symbolic', label: 'System'},
 };
 /** How bright a tab's icon is: open, under the pointer, otherwise. */
 const TAB_OPACITY = {open: 255, hover: 200, idle: 140};
@@ -87,23 +85,19 @@ export const ExpandedView = GObject.registerClass({
         // The current page's tint colour changed; see `tint`.
         'tint-changed': {},
         // The current page's 'aura' tint moved: time (s), level (0..1).
-        'tint-motion': {param_types: [GObject.TYPE_DOUBLE, GObject.TYPE_DOUBLE]},
+        'tint-motion': {param_types: [GObject.TYPE_DOUBLE, GObject.TYPE_DOUBLE, GObject.TYPE_DOUBLE]},
         // The mic button: open the voice assistant.
         'voice-requested': {},
         // The gear by the clock: Isle's settings.
         'settings-requested': {},
-        // The battery and network icons at the header's end: GNOME's Quick Settings.
-        'quick-settings-requested': {},
     },
 }, class ExpandedView extends St.BoxLayout {
-    /** `privacy` and `call` feed the header's status; `pages` are built by the island, in tab order; `audio` is the
-     * sound output its status shows. */
-    _init(daemon, privacy, call, settings, pages, audio = null) {
+    /** `privacy` and `call` feed the header's status; `pages` are built by the island, in tab order. */
+    _init(daemon, privacy, call, settings, pages) {
         super._init({...VERTICAL, style_class: 'isle-expanded', width: px(EXPANDED_WIDTH)});
         this._daemon = daemon;
         this._privacy = privacy;
         this._call = call;
-        this._audio = audio;
         this._settings = settings;
         this._pages = pages;
         // Some pages (Call) have no tab until there is something on them.
@@ -120,6 +114,7 @@ export const ExpandedView = GObject.registerClass({
         /** The room below the header down to the middle of the display (CSS px), or null: the most a page that sizes
          * itself to its content (`heightFor`) grows to (see `pageRoom`). */
         this._pageRoom = null;
+        this._notificationsFit = true;
         /** Set once smooth scrolling is seen; its click-style copies are then dropped. */
         this._smoothScrolling = false;
         this._lastFlip = 0;
@@ -127,6 +122,8 @@ export const ExpandedView = GObject.registerClass({
         this._gesture = {dx: 0, dy: 0, flipped: false, at: 0};
         // Before any page sees them (Usage steps through its providers by scrolls).
         this.connect('captured-event', (_actor, event) => this._dropScrollCopies(event));
+        // A sideways swipe anywhere over the open island turns the page, before a list under it takes it.
+        this.connect('captured-event', (_actor, event) => this._flipFromSideways(event));
 
         this._header = this._buildHeader();
         // The open tab's name is only measured right once on the stage. Measured as soon as it is on one,
@@ -161,22 +158,26 @@ export const ExpandedView = GObject.registerClass({
                 if (page === this.page)
                     this.emit('tint-changed');
             });
-            page.connect('tint-motion', (_page, time, level) => {
+            page.connect('tint-motion', (_page, time, level, bloom) => {
                 if (page === this.page)
-                    this.emit('tint-motion', time, level);
+                    this.emit('tint-motion', time, level, bloom);
             });
-            page.connect('news-changed', () => this._syncTabs());
+            page.connect('news-changed', () => {
+                this._syncTabs();
+                // Notifications came or went: the taller page is as tall as they need.
+                if (page.name === 'notifications' && this._notificationsRoom !== null && this._notificationsFit) {
+                    this._syncPageHeights();
+                    this.syncHeight();
+                }
+            });
             page.connect('availability-changed', () => this._onAvailabilityChanged(page));
             page.connect('cold', () => this._scheduleOpenWarm());
         }
 
         this._daemonChanged = daemon.connect('changed', (_daemon, key) => {
-            if (key === 'nowPlaying' || key === 'pomodoro' || key === 'system')
+            if (key === 'nowPlaying' || key === 'pomodoro')
                 this._updateHeader();
         });
-        this._barChanged = ['bar-in-island', 'bar-in-island-keep'].map(key =>
-            settings.connect(`changed::${key}`, () => this._updateHeader()));
-        this._headerOrderChanged = settings.connect('changed::header-order', () => this._placeHeaderItems());
         this._privacyChanged = privacy.connect('changed', () => this._updateHeader());
         this._callChanged = call.connect('changed', () => this._updateHeader());
         this._syncPage();
@@ -223,7 +224,7 @@ export const ExpandedView = GObject.registerClass({
             () => this.emit('voice-requested'), {size: 15, accessibleName: 'AI assistant'});
         status.add_child(this._micButton);
 
-        const clock = this._headerClock = new St.BoxLayout({y_align: Clutter.ActorAlign.CENTER, style_class: 'isle-header-clock'});
+        const clock = new St.BoxLayout({y_align: Clutter.ActorAlign.CENTER, style_class: 'isle-header-clock'});
         this._headerRing = new Ring({size: 15, lineWidth: 2.5});
         this._date = label('', 'isle-header-date');
         this._time = label('', 'isle-header-time', {y_align: Clutter.ActorAlign.END});
@@ -236,36 +237,14 @@ export const ExpandedView = GObject.registerClass({
         clock.add_child(this._date);
         clock.add_child(time);
         status.add_child(clock);
-        const gear = this._settingsButton = iconButton('isle-settings', 'isle-button-flat isle-header-settings',
+        const settings = iconButton('isle-settings', 'isle-button-flat isle-header-settings',
             () => this.emit('settings-requested'), {size: 15, accessibleName: 'Settings'});
         // Its icon is an image, which takes no CSS colour: dimmed as the sparkle beside it, lit under the pointer.
-        gear.child.opacity = SETTINGS_OPACITY;
-        gear.connect('notify::hover', () => gear.child.ease({opacity: gear.hover ? 255 : SETTINGS_OPACITY, duration: 120}));
-        status.add_child(gear);
-        // The battery and the network where the closed island has them (its right end), once Quick Settings has left the bar.
-        this._systemStatus = new SystemStatus(this._daemon, this._settings, this._audio);
-        this._systemStatus.shown = false;
-        this._systemStatus.clickable = true;
-        this._systemStatus.connect('clicked', () => this.emit('quick-settings-requested'));
-        status.add_child(this._systemStatus);
+        settings.child.opacity = SETTINGS_OPACITY;
+        settings.connect('notify::hover', () => settings.child.ease({opacity: settings.hover ? 255 : SETTINGS_OPACITY, duration: 120}));
+        status.add_child(settings);
         header.add_child(status);
-        this._placeHeaderItems();
         return header;
-    }
-
-    /** Puts the header's movable items in the order of the `header-order` setting. The recording pill and the privacy
-     * dots stay first, so a recording is always seen in the same place. */
-    _placeHeaderItems() {
-        const items = {
-            bars: this._headerBars, assistant: this._micButton, clock: this._headerClock,
-            settings: this._settingsButton, system: this._systemStatus,
-        };
-        const fixed = 2;
-        pageOrder(this._settings.get_strv('header-order'), HEADER_ORDER).forEach((name, at) =>
-            this._status.set_child_at_index(items[name], fixed + at));
-        // Built before the header is kept, so only a later change has a width to measure again.
-        if (this._header)
-            this._syncWidth();
     }
 
     /** Whether the voice assistant is on, to show its mic button. */
@@ -281,7 +260,7 @@ export const ExpandedView = GObject.registerClass({
         /** The open name's width per page name, measured once (see `_syncTabs`); by name, as tabs may move. */
         this._nameWidths = new Map();
         this._tabs = this._pages.map(page => {
-            const {icon: iconName, label: text} = TABS[page.name];
+            const {icon: iconName, filled = `${iconName}-fill`, label: text} = TABS[page.name];
             const glyph = new St.Widget({layout_manager: new Clutter.BinLayout(), y_align: Clutter.ActorAlign.CENTER});
             const tabIcon = new St.Icon({gicon: icon(iconName), icon_size: iconSize(16)});
             glyph.add_child(tabIcon);
@@ -311,7 +290,7 @@ export const ExpandedView = GObject.registerClass({
                 y_align: Clutter.ActorAlign.CENTER,
             });
             // Drawn in lines; filled while its page is open (`-fill`, see `_syncTabs`).
-            const entry = {page, tab, icon: tabIcon, name, nameClip, badge, gicons: [icon(iconName), icon(`${iconName}-fill`)]};
+            const entry = {page, tab, icon: tabIcon, name, nameClip, badge, gicons: [icon(iconName), icon(filled)]};
             // Its page wherever it is now: the tabs may be put in another order (`order`).
             tab.connect('clicked', () => {
                 this._cancelHoverTab();
@@ -495,12 +474,19 @@ export const ExpandedView = GObject.registerClass({
         if (room === this._pageRoom)
             return;
         this._pageRoom = room;
+    }
+
+    /** Settings → Alerts → Only as tall as needed: the taller page grows by the cards it has; off, always all the way. */
+    set notificationsFit(fit) {
+        if (fit === this._notificationsFit)
+            return;
+        this._notificationsFit = fit;
         this._syncPageHeights();
         this.syncHeight();
     }
 
-    /** Each page as tall as Size says, the Notifications page taller with Taller page on, and a page with a `heightFor`
-     * (Quick Settings) as tall as its content needs, within the room of the display. */
+    /** Each page as tall as Size says, the Notifications page taller with Taller page on, by the cards it has, and a
+     * page with a `heightFor` (Calendar) as tall as its content needs, within the room of the display. */
     _syncPageHeights() {
         const height = this._large ? LARGE_PAGE_HEIGHT : PAGE_HEIGHT;
         for (const page of this._pages) {
@@ -508,7 +494,8 @@ export const ExpandedView = GObject.registerClass({
                 page.pageHeight = page.heightFor(height, this._pageRoom);
             else
                 page.pageHeight = page.name === 'notifications' && this._notificationsRoom !== null
-                    ? tallPageHeight(height, this._notificationsRoom, this._large) : height;
+                    ? tallPageHeight(height, this._notificationsRoom, this._large,
+                        this._notificationsFit ? page.cards : Infinity) : height;
         }
     }
 
@@ -786,35 +773,37 @@ export const ExpandedView = GObject.registerClass({
         if (width === this._width)
             return;
         this._width = width;
+        // Before the width: the island asks as it hears of it.
+        this._following = this.mapped && this.opacity !== 0;
+        // Closed on its way there, it is not followed on: where it is laid out for when it next opens.
+        this._followingId ??= this.connect('notify::mapped', () => this.syncRoom(0, false));
         this.width = width;
         this.emit('width-changed');
-        this._followRoom();
     }
 
-    /** As the island widens around the view (laid out at its new width at once), keeps the header's right
-     * side at the island's edge and tells the page how much of it is still past that edge, until all fits. */
-    _followRoom() {
-        const stage = this.get_parent();
-        if (this._room || !stage || !this.mapped || this.opacity === 0)
-            return;
-        const sync = () => this._syncRoom();
-        this._room = {stage, page: this.page, stageId: stage.connect('notify::width', sync),
-            ids: ['notify::x', 'notify::translation-x', 'notify::mapped'].map(signal => this.connect(signal, sync))};
-        sync();
+    /** Whether it rides the island's edges to its new width (`syncRoom`) rather than being glided there. */
+    get followsRoom() {
+        return this._following ?? false;
     }
 
-    /** Moves the header's right side in by what is past the island's edge; done once nothing is. */
-    _syncRoom() {
-        const room = this._room;
-        const shown = this.mapped && room.page === this.page;
-        const past = shown ? Math.max(0, Math.round(this._width - (room.stage.width - this.x - this.translation_x))) : 0;
-        this._status.translation_x = -past;
-        room.page.uncover(past);
-        if (past || (shown && Math.abs(this.translation_x) >= 0.5))
+    /** The island is `roomWidth` px wide on its way to the view's new width (laid out at once): the view's left
+     * side stays at the island's left edge and the header's right side at its right, wider or narrower, so what
+     * is in the header moves as the edges do, at their pace. The page hears how much of it is still past the
+     * edge. Once the island rests (`moving` false), all is where it is laid out. */
+    syncRoom(roomWidth, moving) {
+        if (!this._following)
             return;
-        room.stage.disconnect(room.stageId);
-        room.ids.forEach(id => this.disconnect(id));
-        this._room = null;
+        if (!moving || !this.mapped) {
+            this._following = false;
+            this.translation_x = 0;
+            this._status.translation_x = 0;
+            this.page.uncover(0);
+            return;
+        }
+        const gap = Math.round(this._width - roomWidth);
+        this.translation_x = -this.x;
+        this._status.translation_x = -gap;
+        this.page.uncover(Math.max(0, gap));
     }
 
     /** Focus ring, music bars, privacy dots and the recording pill. */
@@ -828,7 +817,6 @@ export const ExpandedView = GObject.registerClass({
 
     _updateHeader() {
         const {nowPlaying, pomodoro} = this._daemon.state;
-        this._systemStatus.sync();
         const timerActive = pomodoro && pomodoro.phase !== 'idle';
         this._headerRing.visible = Boolean(timerActive);
         if (timerActive) {
@@ -901,8 +889,8 @@ export const ExpandedView = GObject.registerClass({
 
     /** A scroll over the tabs or the status beside them: down or right is the next page, up or left the one before. */
     _flipFromScroll(event) {
-        // Click-style copies of smooth scrolls were dropped already (`_dropScrollCopies`).
-        this._trackGesture(event);
+        // Click-style copies of smooth scrolls were dropped already (`_dropScrollCopies`); the gesture tracked
+        // already (`_flipFromSideways`).
         const gesture = this._gesture;
         const now = GLib.get_monotonic_time() / 1000;
         let step = 0;
@@ -943,6 +931,31 @@ export const ExpandedView = GObject.registerClass({
         if (index !== null)
             this.showPage(index);
         return Clutter.EVENT_STOP;
+    }
+
+    /** Tracks every scroll's gesture; a sideways one turns the page wherever it is, unless over a row that
+     * scrolls sideways itself (the Shelf's cards, while they overflow). */
+    _flipFromSideways(event) {
+        if (event.type() !== Clutter.EventType.SCROLL)
+            return Clutter.EVENT_PROPAGATE;
+        this._trackGesture(event);
+        const direction = event.get_scroll_direction();
+        const sideways = direction === Clutter.ScrollDirection.LEFT || direction === Clutter.ScrollDirection.RIGHT ||
+            (direction === Clutter.ScrollDirection.SMOOTH && Math.abs(this._gesture.dx) > Math.abs(this._gesture.dy));
+        if (!sideways || this._overSidewaysRow(event))
+            return Clutter.EVENT_PROPAGATE;
+        return this._flipFromScroll(event);
+    }
+
+    /** Whether `event` is over a row that scrolls sideways and has more to show. */
+    _overSidewaysRow(event) {
+        let actor = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, ...event.get_coords());
+        for (; actor && actor !== this; actor = actor.get_parent()) {
+            if (actor instanceof St.ScrollView && actor.hscrollbar_policy !== St.PolicyType.NEVER &&
+                actor.hadjustment.upper > actor.hadjustment.page_size)
+                return true;
+        }
+        return false;
     }
 
     /** Adds `event` to the header's gesture in progress, or starts a new one. */
@@ -1017,7 +1030,7 @@ export const ExpandedView = GObject.registerClass({
     /** The pages built ahead while open that changed out of sight; the open one too, for what it doesn't show (see
      * `Page.warmsShown`). */
     _openCold() {
-        return this._pages.filter(page => page.cold && !page.hidden && (page === this.page ? page.warmsShown : page.warmsOpen));
+        return this._pages.filter(page => page === this.page && page.cold && !page.hidden && page.warmsShown);
     }
 
     /** Builds one cold page while hidden; `_openWarmShow` then lays it out unseen (see `Island.warmView`). */
@@ -1099,9 +1112,6 @@ export const ExpandedView = GObject.registerClass({
         this._stopClock();
         this._stopRecordingTick();
         this._daemon.disconnect(this._daemonChanged);
-        for (const id of this._barChanged)
-            this._settings.disconnect(id);
-        this._settings.disconnect(this._headerOrderChanged);
         this._privacy.disconnect(this._privacyChanged);
         this._call.disconnect(this._callChanged);
     }

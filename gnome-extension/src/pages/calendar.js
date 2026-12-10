@@ -4,22 +4,22 @@
 // Calendar as a widget shows it: the month, and the chosen day's events from the desktop's
 // calendars (GNOME Shell's event source) and Isle's own (isled, removable).
 
+import Atk from 'gi://Atk';
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
-import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {REMINDER_LATE_MS, occurrenceKey, parseReminderId, spanOf, standsInFor} from '../calendarRules.js';
-import {VERTICAL, iconSize, onUiScale, px, uiScale} from '../compat.js';
+import {VERTICAL, cssLength, iconSize, onUiScale, px, uiScale} from '../compat.js';
 import * as Format from '../format.js';
-import {icon, iconButton, label, underGear} from '../widgets.js';
+import {Marquee, icon, iconButton, label, underGear} from '../widgets.js';
 import {WeatherService, temperatureUnit} from '../weather.js';
 import * as WeatherRules from '../weatherRules.js';
-import {agendaHeight, pageHeightFor} from '../calendarRules.js';
+import {activeRowIndex, agendaHeight, calendarUuid, pageHeightFor, rowScrollTarget} from '../calendarRules.js';
 import * as WorldClocks from '../worldClocks.js';
 import {Page} from './page.js';
 import {onHover} from './tasks.js';
@@ -34,6 +34,18 @@ const STANDARD_PAGE_HEIGHT = 150;
 /** `.isle-page`'s padding above the page's content, in CSS pixels. */
 const PAGE_TOP = 6;
 const TALL_ROW_HEIGHT = 52;
+/** A tall grid's day circle and busy dot for rows `row` CSS pixels high: the circle a little air short of the row
+ * (at most 36 px), its number in proportion, the dot inside the circle's lower edge. */
+function dayStyle(row, large) {
+    const size = Math.max(20, Math.min(36, row - 5));
+    const font = Math.round(size * 0.46) + (large ? 1 : 0);
+    const dotFromBottom = (row - size) / 2 + Math.round(size * 0.11);
+    return {
+        day: `width: ${cssLength(size)}; height: ${cssLength(size)}; border-radius: ${cssLength(size / 2)}; font-size: ${cssLength(font)};`,
+        dot: `margin-bottom: ${cssLength(dotFromBottom)};`,
+    };
+}
+
 /** Events of a desktop calendar with no colour of its own (blue), and Isle's own (orange), as RGB. */
 const SYSTEM_COLOR = [10, 132, 255];
 const OWN_COLOR = [255, 159, 10];
@@ -371,9 +383,8 @@ export const CalendarPage = GObject.registerClass({
         const heading = new St.BoxLayout({...VERTICAL, style_class: 'isle-cal-day-heading', x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         this._dayWeekday = label('', 'isle-cal-day-weekday');
         this._dayName = label('', 'isle-cal-day-name');
-        this._dayName.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         heading.add_child(this._dayWeekday);
-        heading.add_child(this._dayName);
+        heading.add_child(new Marquee(this._dayName));
         header.add_child(heading);
         this._inlineWeather = new St.BoxLayout({style_class: 'isle-cal-inline-weather', y_align: Clutter.ActorAlign.CENTER,
             visible: false});
@@ -415,9 +426,8 @@ export const CalendarPage = GObject.registerClass({
             y_align: Clutter.ActorAlign.CENTER, accessible_name: 'Calendar for new events', visible: false});
         this._targetDot = new St.Widget({style_class: 'isle-cal-target-dot', y_align: Clutter.ActorAlign.CENTER});
         this._targetName = label('', 'isle-cal-target-name');
-        this._targetName.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this._target.add_child(this._targetDot);
-        this._target.add_child(this._targetName);
+        this._target.add_child(new Marquee(this._targetName, {hover: this._target}));
         this._target.add_child(new St.Icon({gicon: icon('isle-chevron-down-symbolic'), icon_size: iconSize(10),
             style_class: 'isle-cal-target-arrow', y_align: Clutter.ActorAlign.CENTER}));
         // The end of the field: when the line typed takes place, then the chip (once there is a choice).
@@ -467,6 +477,8 @@ export const CalendarPage = GObject.registerClass({
         const adjustment = this._scroll.vadjustment;
         for (const property of ['value', 'upper', 'page-size'])
             adjustment.connect(`notify::${property}`, () => this._syncEventDots());
+        // Rows drawn before layout have no place yet: light the dot again once they do.
+        this._eventRows.connect('notify::allocation', () => this.later('event-dots', 0, () => this._syncEventDots()));
         this._noEvents = new St.BoxLayout({...VERTICAL, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER,
             x_expand: true, y_expand: true});
         this._noEvents.add_child(label('No events', 'isle-cal-empty', {x_align: Clutter.ActorAlign.CENTER}));
@@ -493,12 +505,27 @@ export const CalendarPage = GObject.registerClass({
         this._worldStrip = new St.Button({style_class: 'isle-cal-world-strip', can_focus: true, x_expand: true,
             visible: false, accessible_name: 'World clocks'});
         this._worldStrip.set_child(new St.BoxLayout({style_class: 'isle-cal-world-strip-box'}));
-        this._worldStrip.connect('clicked', () => this._setShowingWorld(true));
+        // GNOME Clocks is where cities are added; without it, the strip opens Isle's own list as before.
+        this._worldStrip.connect('clicked', () => (this._clocksApp() ? this._openClocks() : this._setShowingWorld(true)));
         column.add_child(this._worldStrip);
         return column;
     }
 
     // World clocks
+
+    /** GNOME Clocks, where cities are added and removed; null where it isn't installed. */
+    _clocksApp() {
+        return Shell.AppSystem.get_default().lookup_app('org.gnome.clocks.desktop');
+    }
+
+    /** Opens GNOME Clocks and closes the island, as the calendar menu's World Clocks do. */
+    _openClocks() {
+        const app = this._clocksApp();
+        if (!app)
+            return;
+        app.activate();
+        this.emit('request-close');
+    }
 
     /** The globe and the strip while there are cities; with none left, back to the events. */
     _syncWorld() {
@@ -539,6 +566,8 @@ export const CalendarPage = GObject.registerClass({
         this._worldList.destroy_all_children();
         this._worldList.add_child(label('World clocks', 'isle-cal-card-title'));
         this._worldClocks = [];
+        if (!this._cities.length)
+            this._worldStrip.child.add_child(label('Add World Clocks…', 'isle-cal-world-chip-city'));
         for (const [i, {name, timezone}] of this._cities.entries()) {
             const clock = {timezone};
             if (i < STRIP_CITIES) {
@@ -551,9 +580,7 @@ export const CalendarPage = GObject.registerClass({
             const row = new St.BoxLayout({style_class: 'isle-cal-world-row'});
             clock.icon = new St.Icon({style_class: 'isle-cal-world-icon', y_align: Clutter.ActorAlign.CENTER});
             row.add_child(clock.icon);
-            const city = label(name, 'isle-cal-world-city', {x_expand: true});
-            city.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-            row.add_child(city);
+            row.add_child(new Marquee(label(name, 'isle-cal-world-city', {x_expand: true}), {hover: row}));
             clock.meta = label('', 'isle-cal-world-meta');
             row.add_child(clock.meta);
             clock.time = label('', 'isle-cal-world-time');
@@ -563,6 +590,12 @@ export const CalendarPage = GObject.registerClass({
         }
         if (this._cities.length > STRIP_CITIES)
             this._worldStrip.child.add_child(label(`+${this._cities.length - STRIP_CITIES}`, 'isle-cal-world-chip-city'));
+        if (this._cities.length && this._clocksApp()) {
+            const add = new St.Button({style_class: 'isle-cal-world-add', can_focus: true, x_expand: true,
+                accessible_name: 'Add World Clocks', label: 'Add World Clocks…'});
+            add.connect('clicked', () => this._openClocks());
+            this._worldList.add_child(add);
+        }
         this._tickWorld();
     }
 
@@ -605,7 +638,9 @@ export const CalendarPage = GObject.registerClass({
 
     /** The cities' strip sits under the events and forecast in the regular calendar view. */
     _syncStrip() {
-        this._worldStrip.visible = this._cities.length > 0 && !this._showingWorld && !this._picking;
+        // With no cities the strip is the "Add World Clocks…" action, if Clocks is there to add them.
+        const shown = this._cities.length > 0 || (this._worldEnabled && !!this._clocksApp());
+        this._worldStrip.visible = shown && !this._showingWorld && !this._picking;
         this._wantHeight();
     }
 
@@ -662,14 +697,15 @@ export const CalendarPage = GObject.registerClass({
         if (view.hourly.length) {
             const card = new St.BoxLayout({...VERTICAL, style_class: 'isle-cal-card isle-cal-hourly-card', x_expand: true});
             const title = new St.BoxLayout({style_class: 'isle-cal-weather-title'});
-            title.add_child(label('Hourly', 'isle-cal-card-title', {x_expand: true}));
+            title.add_child(label('Weather', 'isle-cal-card-title', {x_expand: true}));
             title.add_child(label(view.name ?? '', 'isle-cal-weather-place'));
             card.add_child(title);
             const hours = new St.BoxLayout({style_class: 'isle-cal-weather-hours'});
             for (const slot of view.hourly.slice(0, 6)) {
                 const column = new St.BoxLayout({...VERTICAL, style_class: 'isle-cal-weather-hour', x_expand: true});
                 column.add_child(label(this._hourText(slot.time), 'isle-cal-weather-hour-time', {x_align: Clutter.ActorAlign.CENTER}));
-                column.add_child(new St.Icon({gicon: icon(WeatherRules.iconFor(slot.icon)), icon_size: iconSize(16),
+                // The filled glyphs, large, as GNOME's own forecast draws its hours: the sky reads before the number.
+                column.add_child(new St.Icon({gicon: icon(`${WeatherRules.iconFor(slot.icon)}-fill`), icon_size: iconSize(24),
                     style_class: 'isle-cal-weather-hour-icon', x_align: Clutter.ActorAlign.CENTER}));
                 column.add_child(label(temp(slot.temp), 'isle-cal-weather-hour-temp', {x_align: Clutter.ActorAlign.CENTER}));
                 hours.add_child(column);
@@ -680,6 +716,14 @@ export const CalendarPage = GObject.registerClass({
         if (view.old !== null)
             this._monthWeather.add_child(label(`Updated ${timeText(new Date(view.old))}`, 'isle-cal-weather-meta'));
         this._monthWeather.visible = this._monthWeather.get_n_children() > 0;
+        this._fitGrid();
+    }
+
+    /** The forecast under the month came, went or changed height: the grid gives it the room, as the page's
+     * height may not change to make it (the display's room is used up, or the agenda already asked for as much). */
+    _fitGrid() {
+        if (this.pageHeight)
+            this.later('fit-grid', 0, () => this.onPageHeight(this.pageHeight), {keep: true});
     }
 
     // The desktop's calendars
@@ -869,7 +913,8 @@ export const CalendarPage = GObject.registerClass({
         const scale = uiScale();
         const monthHeight = this._monthColumn.get_preferred_height(-1)[1] / scale;
         const monthOverhead = monthHeight - this._gridHeight;
-        const gridHeight = Math.max(GRID_HEIGHT, height - monthOverhead);
+        // The column sits under the page's top padding, as `_contentHeight` counts it.
+        const gridHeight = Math.max(GRID_HEIGHT, height - PAGE_TOP - monthOverhead);
         if (gridHeight === this._gridHeight)
             return;
         this._gridHeight = gridHeight;
@@ -932,7 +977,11 @@ export const CalendarPage = GObject.registerClass({
         const lead = (month.getDay() - this._weekStart + 7) % 7;
         const rows = Math.ceil((lead + daysInMonth) / 7);
         const tall = this._gridHeight > GRID_HEIGHT;
-        const rowHeight = px(Math.min(tall ? TALL_ROW_HEIGHT : MAX_ROW_HEIGHT, Math.floor(this._gridHeight / rows)));
+        const rowCss = Math.min(tall ? TALL_ROW_HEIGHT : MAX_ROW_HEIGHT, Math.floor(this._gridHeight / rows));
+        const rowHeight = px(rowCss);
+        // Taller rows take larger days, but sized from the row they get: the forecast under the month can leave
+        // the grid only a little over the standard, and fixed 36 px days in 36 px rows touched and hid their dots.
+        this._dayStyle = tall ? dayStyle(rowCss, this.has_style_class_name('isle-large')) : null;
 
         this._grid.destroy_all_children();
         this._grid.set_style_class_name(['isle-cal-grid', rows > 5 && 'isle-cal-six-weeks', tall && 'isle-cal-tall']
@@ -968,6 +1017,7 @@ export const CalendarPage = GObject.registerClass({
         const cell = new St.Widget({layout_manager: new Clutter.BinLayout(), style_class: 'isle-cal-cell'});
         const button = new St.Button({
             style_class: this._dayClass(day),
+            style: this._dayStyle?.day ?? null,
             label: String(day.getDate()),
             can_focus: true,
             accessible_name: dateTime(day).format('%A %-d %B'),
@@ -982,6 +1032,7 @@ export const CalendarPage = GObject.registerClass({
             // Inside the circle's lower edge, centered under the number.
             cell.add_child(new St.Widget({
                 style_class: `isle-cal-dot${today ? ' on-today' : ''}`,
+                style: this._dayStyle?.dot ?? null,
                 x_expand: true,
                 y_expand: true,
                 x_align: Clutter.ActorAlign.CENTER,
@@ -1049,15 +1100,41 @@ export const CalendarPage = GObject.registerClass({
         this._syncListShown(events.length);
     }
 
+    /** Each event row as [top, bottom) in the scrolled list's coordinates (a row's own y is within the card). */
+    _rowSpans() {
+        const rowsTop = this._eventCard.y + this._eventRows.y;
+        return this._eventRows.get_children().map(row => [rowsTop + row.y, rowsTop + row.y + row.height]);
+    }
+
     /** Scrolls the list just enough to show `row` whole. */
     _scrollTo(row) {
         if (row.get_parent() !== this._eventRows)
             return;
         const adjustment = this._scroll.vadjustment;
-        const top = row.y, bottom = row.y + row.height;
+        const [top, bottom] = this._rowSpans()[this._eventRows.get_children().indexOf(row)];
         const value = Math.min(Math.max(adjustment.value, bottom - adjustment.page_size), top);
         if (value !== adjustment.value)
             adjustment.ease(value, {duration: 200, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+    }
+
+    /** A dot's click: its row at the top of the list (as far as it goes), the dot lit on the way and once there. */
+    _jumpTo(index) {
+        const adjustment = this._scroll.vadjustment;
+        const span = this._rowSpans()[index];
+        if (!span)
+            return;
+        const target = rowScrollTarget(span[0], {pageSize: adjustment.page_size, upper: adjustment.upper});
+        // ponytail: pinned until the list moves elsewhere; a row near the end never reaches the top, so the
+        // scroll position alone would light the lowest row instead.
+        this._pinnedDot = {index, target, easing: true};
+        adjustment.remove_transition('value');
+        adjustment.ease(target, {duration: 220, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            onStopped: () => {
+                if (this._pinnedDot?.index === index)
+                    this._pinnedDot.easing = false;
+                this._syncEventDots();
+            }});
+        this._syncEventDots();
     }
 
     /** A dot per event, like AI Usage's provider pills: each jumps to its row and the visible row stays lit. */
@@ -1068,25 +1145,29 @@ export const CalendarPage = GObject.registerClass({
         const adjustment = this._scroll.vadjustment;
         const canScroll = adjustment.upper > adjustment.page_size + 1;
         if (rows.length !== this._eventDots.get_n_children()) {
+            this._pinnedDot = null;
             this._eventDots.destroy_all_children();
             rows.forEach((row, index) => {
-                const dot = new St.Button({style_class: 'isle-cal-list-dot', can_focus: true,
+                // The 6px dot sits in a larger target, so it is easy to hit.
+                const hit = new St.Button({style_class: 'isle-cal-list-dot-hit', can_focus: true, track_hover: true,
                     accessible_name: `Event ${index + 1} of ${rows.length}`});
-                dot.connect('clicked', () => this._scrollTo(row));
-                this._eventDots.add_child(dot);
+                hit.set_child(new St.Widget({style_class: 'isle-cal-list-dot'}));
+                hit.connect('clicked', () => this._jumpTo(index));
+                this._eventDots.add_child(hit);
             });
         }
         this._eventDots.visible = canScroll && rows.length > 1 && this._scroll.visible;
-        const top = adjustment.value;
-        // `top` is in scroll-content coordinates, while each row's y is relative to `_eventRows`.
-        // Include the card and rows container offsets so the final rows don't fall behind the
-        // adjustment at the bottom of the agenda.
-        const rowsTop = this._eventCard.y + this._eventRows.y;
-        const firstVisible = rows.findIndex(row => rowsTop + row.y + row.height > top + 1);
-        // Rounding at the lower scroll limit can put the last row just outside the comparison.
-        const active = firstVisible < 0 ? rows.length - 1 : firstVisible;
-        this._eventDots.get_children().forEach((dot, index) =>
-            dot.set_style_class_name(`isle-cal-list-dot${index === active ? ' shown' : ''}`));
+        const list = {value: adjustment.value, pageSize: adjustment.page_size, upper: adjustment.upper};
+        const pin = this._pinnedDot;
+        if (pin && !pin.easing && Math.abs(list.value - pin.target) >= 1)
+            this._pinnedDot = null;
+        const active = this._pinnedDot ? this._pinnedDot.index : activeRowIndex(this._rowSpans(), list);
+        this._eventDots.get_children().forEach((hit, index) => {
+            const dot = hit.get_child();
+            const name = `isle-cal-list-dot${index === active ? ' shown' : ''}`;
+            if (dot.style_class !== name)
+                dot.style_class = name;
+        });
     }
 
     /** Events and forecast scroll together; world clocks and calendar selection use the same space. */
@@ -1099,6 +1180,24 @@ export const CalendarPage = GObject.registerClass({
         this._scroll.visible = events && (eventCount > 0 || this._weatherList.visible);
         this._syncEventDots();
         this._wantHeight();
+    }
+
+    /** GNOME Calendar's app, or null when it isn't installed. */
+    _calendarApp() {
+        return Shell.AppSystem.get_default().lookup_app('org.gnome.Calendar.desktop');
+    }
+
+    /** Opens GNOME Calendar at `event` (by the id GNOME gave it), then closes the island. */
+    _openEvent(event) {
+        const app = this._calendarApp();
+        if (!app)
+            return;
+        try {
+            GLib.spawn_async(null, ['gnome-calendar', '--uuid', calendarUuid(event.id)], null, GLib.SpawnFlags.SEARCH_PATH, null);
+        } catch (e) {
+            app.activate();
+        }
+        this.emit('request-close');
     }
 
     _openOnlineAccounts() {
@@ -1217,13 +1316,9 @@ export const CalendarPage = GObject.registerClass({
         const box = new St.BoxLayout({style_class: 'isle-cal-target-row-box', x_expand: true});
         box.add_child(new St.Widget({style_class: 'isle-cal-target-dot', y_align: Clutter.ActorAlign.CENTER,
             style: `background-color: ${calendar.color || cssColor(SYSTEM_COLOR)};`}));
-        const name = label(calendar.name, 'isle-cal-target-row-name', {x_expand: true});
-        name.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-        box.add_child(name);
+        box.add_child(new Marquee(label(calendar.name, 'isle-cal-target-row-name', {x_expand: true}), {hover: box}));
         if (calendar.account && calendar.account !== calendar.name) {
-            const account = label(calendar.account, 'isle-cal-target-row-account');
-            account.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-            box.add_child(account);
+            box.add_child(new Marquee(label(calendar.account, 'isle-cal-target-row-account'), {hover: box}));
         }
         const tick = new St.Icon({gicon: icon('isle-check-symbolic'), icon_size: iconSize(12), style_class: 'isle-cal-target-tick',
             y_align: Clutter.ActorAlign.CENTER, opacity: chosen ? 255 : 0});
@@ -1238,8 +1333,32 @@ export const CalendarPage = GObject.registerClass({
 
     /** A row: its calendar's colour as a dot, title, time, and × for Isle's own. */
     _eventRow(event, now, removable) {
-        // Only Isle's own events take the pointer (for ×); the desktop's calendars' are to read, not open.
-        const row = new St.BoxLayout({style_class: 'isle-cal-event', reactive: event.ownId !== null, x_expand: true});
+        // Isle's own events take the pointer (for ×); the desktop's calendars' open in GNOME Calendar, if it's installed.
+        const openable = event.ownId === null && !event.pending && !!event.id && !!this._calendarApp();
+        const row = new St.BoxLayout({style_class: `isle-cal-event${openable ? ' isle-cal-event-open' : ''}`,
+            reactive: event.ownId !== null || openable, x_expand: true});
+        if (openable) {
+            row.can_focus = true;
+            row.track_hover = true;
+            row.accessible_role = Atk.Role.PUSH_BUTTON;
+            row.accessible_name = `Open ${event.title} in Calendar`;
+            // A release, as Isle's other clickable rows take it: Clutter.ClickAction is gone from GNOME 51.
+            row.connect('button-release-event', (_actor, buttonEvent) => {
+                if (buttonEvent.get_button() !== Clutter.BUTTON_PRIMARY)
+                    return Clutter.EVENT_PROPAGATE;
+                this._openEvent(event);
+                return Clutter.EVENT_STOP;
+            });
+            row.connect('key-press-event', (_actor, keyEvent) => {
+                const key = keyEvent.get_key_symbol();
+                if (key !== Clutter.KEY_Return && key !== Clutter.KEY_KP_Enter && key !== Clutter.KEY_space)
+                    return Clutter.EVENT_PROPAGATE;
+                this._openEvent(event);
+                return Clutter.EVENT_STOP;
+            });
+        }
+        // Every row takes the pointer, so a cut-off title can scroll while it is on the row.
+        row.reactive = true;
         // Finished ones recede; one just added is faint until its calendar has it.
         const over = !event.allDay && (event.end ?? event.start) < now;
         if (event.pending)
@@ -1252,9 +1371,7 @@ export const CalendarPage = GObject.registerClass({
             y_align: Clutter.ActorAlign.CENTER}));
         // The title in bold, its time dim under it.
         const text = new St.BoxLayout({...VERTICAL, style_class: 'isle-cal-event-text', x_expand: true, y_align: Clutter.ActorAlign.CENTER});
-        const title = label(event.title, 'isle-cal-event-title', {x_expand: true});
-        title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-        text.add_child(title);
+        text.add_child(new Marquee(label(event.title, 'isle-cal-event-title', {x_expand: true}), {hover: row}));
         row.add_child(text);
 
         let when = 'All day';

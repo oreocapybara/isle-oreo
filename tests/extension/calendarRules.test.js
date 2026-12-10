@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {REMINDER_LATE_MS, agendaHeight, occurrenceKey, pageHeightFor, parseReminderId, spanOf, standsInFor} from '../../gnome-extension/src/calendarRules.js';
+import {REMINDER_LATE_MS, activeRowIndex, agendaHeight, calendarUuid, occurrenceKey, pageHeightFor, parseReminderId, rowScrollTarget, spanOf, standsInFor} from '../../gnome-extension/src/calendarRules.js';
 
 const MINUTE = 60 * 1000;
 const NOW = new Date(2026, 9, 28, 8, 45).getTime();
@@ -107,4 +107,27 @@ test('pageHeightFor fits the content within the room, never under the base', () 
     assert.equal(pageHeightFor({base: 150, room: 400, content: 900}), 400);
     assert.equal(pageHeightFor({base: 150, room: null, content: 900}), 900);
     assert.equal(pageHeightFor({base: 210, room: 180, content: 900}), 210);
+});
+
+test('rowScrollTarget brings a row to the top, never past the end of the list', () => {
+    const list = {pageSize: 100, upper: 300};
+    assert.equal(rowScrollTarget(0, list), 0);
+    assert.equal(rowScrollTarget(120, list), 120);
+    assert.equal(rowScrollTarget(260, list), 200);
+});
+
+test('activeRowIndex lights the first row showing, and the lowest one at the end', () => {
+    // Four 40px rows from y=30 (the card's heading above them), 100px in view, 220px of list.
+    const rows = [[30, 70], [74, 114], [118, 158], [162, 202]];
+    const list = {pageSize: 100, upper: 220};
+    assert.equal(activeRowIndex(rows, {...list, value: 0}), 0);
+    assert.equal(activeRowIndex(rows, {...list, value: 80}), 1);
+    assert.equal(activeRowIndex(rows, {...list, value: 120}), 3);
+    assert.equal(activeRowIndex([[0, 0], [0, 0]], {...list, value: 0}), -1);
+    assert.equal(activeRowIndex([], {...list, value: 0}), -1);
+});
+
+test('an event id from GNOME Shell becomes GNOME Calendar\'s uuid', () => {
+    assert.equal(calendarUuid('work-source\nabc@google.com\n'), 'work-source:abc@google.com');
+    assert.equal(calendarUuid('work-source\nabc\n20261207T090000Z'), 'work-source:abc:20261207T090000Z');
 });

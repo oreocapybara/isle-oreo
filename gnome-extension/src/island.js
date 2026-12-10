@@ -11,7 +11,6 @@ import St from 'gi://St';
 
 import {px, uiScale} from './compat.js';
 import {GlassBackdrop} from './glass.js';
-import {anchoredX} from './barContainerRules.js';
 import {backdropFrame} from './glassRules.js';
 import {RIM_FUNCTIONS, RIM_UNIFORMS, rimCode, rimUniforms} from './glow.js';
 import {effectPoint, shaderEffect} from './shader.js';
@@ -19,10 +18,6 @@ import {pickBoxes} from './shapeRules.js';
 import {GENTLE, ISLAND, Spring, SpringDriver} from './spring.js';
 import * as Theme from './theme.js';
 import {fence, setEnabled, slideBy} from './widgets.js';
-
-/** How small an island morphs out to while another open one covers its place (see `yielded`), and how fast. */
-const YIELD_SCALE = 0.6;
-const YIELD_MS = 200;
 
 
 /** Sideways speed (CSS px/s) `nudge` gives: a ~15 px stretch that springs back, as at a volume limit. */
@@ -212,8 +207,6 @@ export const Island = GObject.registerClass({
         this._restGap = null;
         this._hovered = false;
         this._autoHidden = false;
-        /** Whether it has morphed out for another island open over its place (see `yielded`). */
-        this._yielded = false;
         this._band = 0;
         /** How far auto-hide has drawn the island's layers up, in whole pixels (≤ 0), and the timeline doing it. */
         this._lift = 0;
@@ -221,15 +214,13 @@ export const Island = GObject.registerClass({
         /** Drawn all the way into the edge: it shows no more (see `drawn`). */
         this._tucked = false;
         this._monitor = null;
-        /** Where the island sits on the monitor: centred, or `margin` px in from a corner (see `_bodyLeft`). */
-        this._anchor = {side: 'centre', margin: 0};
         this._view = null;
         this._pointerAtMorph = null;
         this._views = [];
         this._tint = null;
         this._tintStyle = 'wash';
         this._tintStrength = 0;
-        this._motion = {time: 0, level: 0, work: 0};
+        this._motion = {time: 0, level: 0, work: 0, bloom: 0};
         this._breathing = false;
         this._pulse = null;
 
@@ -394,13 +385,6 @@ export const Island = GObject.registerClass({
         return this._topInset;
     }
 
-    /** Where the island sits: `{side, margin}`, `side` being 'centre' (the default), 'left' or 'right'; at a corner its
-     * outer edge stays `margin` px from the monitor's edge while its width springs. */
-    set anchor({side = 'centre', margin = 0} = {}) {
-        this._anchor = {side, margin};
-        this._sync();
-    }
-
     /** The monitor to centre on: `{x, y, width, height}`. */
     set monitor(monitor) {
         this._monitor = monitor;
@@ -441,11 +425,13 @@ export const Island = GObject.registerClass({
         });
     }
 
-    /** Moves the 'aura' tint: `time` in seconds, `level` (0..1) swells it, `work` (0..1) brightens its streaks. */
-    setTintMotion(time, level, work = 0) {
+    /** Moves the 'aura' tint: `time` in seconds, `level` (0..1) swells it, `work` (0..1) brightens its streaks,
+     * `bloom` (0..1) sends it up through the island (see glow.js). */
+    setTintMotion(time, level, work = 0, bloom = 0) {
         this._motion.time = time;
         this._motion.level = level;
         this._motion.work = work;
+        this._motion.bloom = bloom;
         this._queueGlow();
     }
 
@@ -524,39 +510,11 @@ export const Island = GObject.registerClass({
     willCover({x, y, width, height}) {
         if (!this._monitor)
             return false;
-        const {y: top} = this._monitor;
+        const {x: monitorX, y: top, width: monitorWidth} = this._monitor;
         const bodyWidth = Math.max(0, this._width.target);
-        const shoulder = Math.max(0, this._shoulder.target);
-        const bodyLeft = this._bodyLeft(bodyWidth + 2 * shoulder) + shoulder;
+        const bodyLeft = monitorX + (monitorWidth - bodyWidth) / 2;
         return x >= bodyLeft && x + width <= bodyLeft + bodyWidth && y >= top + (this._restGap === null ? 0 : this._gap.target) &&
             y + height <= top + Math.max(0, this._height.target);
-    }
-
-    /** Where its body will be once it settles: {x, y, width, height} in stage px, or null on no monitor. */
-    targetRect() {
-        if (!this._monitor)
-            return null;
-        const width = Math.max(0, this._width.target);
-        const shoulder = Math.max(0, this._shoulder.target);
-        const top = this._monitor.y + (this._restGap === null ? 0 : this._gap.target);
-        return {x: this._bodyLeft(width + 2 * shoulder) + shoulder, y: top, width,
-            height: Math.max(0, this._monitor.y + this._height.target - top)};
-    }
-
-    /** Morphs it out (shrinking into its own top centre and fading), taking no pointer, while another island is open
-     * over its place; back as it was once that one closes. */
-    set yielded(yielded) {
-        if (yielded === this._yielded)
-            return;
-        this._yielded = yielded;
-        const rect = this.targetRect();
-        if (rect && this.width > 0) {
-            const [left] = this.get_transformed_position();
-            this.set_pivot_point((rect.x + rect.width / 2 - left) / this.width, 0);
-        }
-        const scale = yielded ? YIELD_SCALE : 1;
-        this.ease({scale_x: scale, scale_y: scale, opacity: yielded || this._autoHidden ? 0 : 255,
-            duration: YIELD_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
     }
 
     /** Animates to `size` ({width, height, radius, shoulder}) and shows `view`, already sized to fit. With `gentle`,
@@ -583,6 +541,8 @@ export const Island = GObject.registerClass({
         } else if (this._springs.some(spring => !spring.settled)) {
             // Already its size (an alert updating in place): no frame to run.
             this._driver.start();
+        } else if (this._view?.followsRoom) {
+            this._view.syncRoom(Math.ceil(this._width.value), false);
         }
         this._showView(view, growing);
     }
@@ -605,7 +565,7 @@ export const Island = GObject.registerClass({
         const out = -Math.ceil(this.height);
         if (!St.Settings.get().enable_animations) {
             this._setLift(hidden ? out : 0);
-            this.opacity = hidden || this._yielded ? 0 : 255;
+            this.opacity = hidden ? 0 : 255;
             if (hidden) {
                 this._view?.hide();
                 this._tucked = true;
@@ -617,7 +577,7 @@ export const Island = GObject.registerClass({
         const fade = Math.round(duration * AUTO_HIDE_FADE_SHARE);
         // Going: it speeds up into the edge, and fades only at the end. Coming: in at once, slowing as it lands.
         this.ease({
-            opacity: hidden || this._yielded ? 0 : 255,
+            opacity: hidden ? 0 : 255,
             delay: hidden ? duration - fade : 0,
             duration: fade,
             mode: hidden ? Clutter.AnimationMode.EASE_IN_QUAD : Clutter.AnimationMode.EASE_OUT_QUAD,
@@ -706,9 +666,8 @@ export const Island = GObject.registerClass({
      * corners), what is under it gets it. Faded away, only its top band brings it back. */
     vfunc_pick(context) {
         if (this._autoHidden) {
-            if (this._band > 0) {
+            if (this._band > 0)
                 this.pick_box(context, new Clutter.ActorBox({x1: 0, y1: 0, x2: this.width, y2: this._band}));
-            }
             return;
         }
         // Worked out again only once the shape changed (see `_sync`).
@@ -827,23 +786,21 @@ export const Island = GObject.registerClass({
         // One that keeps its middle still (the closed island's clock) grows at its sides instead.
         if (before === null || !view.mapped || view.keepsMiddle || !St.Settings.get().enable_animations)
             return;
+        // One that rides the island's edges is moved by them each frame, not on a clock of its own.
+        if (view.followsRoom) {
+            slideBy(view, 'x', 0, 0);
+            view.syncRoom(this._stage.width, true);
+            return;
+        }
         const offset = view.translation_x + before - (view.x + this._islandX + this._stageX);
         if (offset === 0)
             return;
         slideBy(view, 'x', offset, 0, {duration: GLIDE_MS});
     }
 
-    /** The stage x of the left edge of an island `outerWidth` wide (shoulders included): centred on the monitor, or at
-     * its corner for an anchored island, where the outer edge stays put while the width springs. */
-    _bodyLeft(outerWidth) {
-        const {x, width} = this._monitor;
-        const {side, margin} = this._anchor;
-        return side === 'centre' ? x + (width - outerWidth) / 2 : anchoredX(this._monitor, outerWidth, side, margin);
-    }
-
-    /** Where `view` sits on screen: centred on the island (the monitor), in whole pixels. */
+    /** Where `view` sits on screen: centred on the monitor, in whole pixels. */
     _screenX(view) {
-        return Math.round(this._bodyLeft(view.width));
+        return Math.round(this._monitor.x + (this._monitor.width - view.width) / 2);
     }
 
     // Centres `view` on the monitor, not on the island: as the island grows or shrinks around it, the
@@ -883,6 +840,9 @@ export const Island = GObject.registerClass({
         // Still fading out (shown again within a moment): it comes back from where it is, without a blink.
         const returning = view.visible && view.opacity > 0;
         view.remove_all_transitions();
+        // Left while it rode the island's edges to another width: it comes back where it is laid out.
+        if (view.followsRoom)
+            view.syncRoom(0, false);
         this._placeView(view);
         const from = returning ? view.translation_y : growing ? -shift : shift;
         slideBy(view, 'x', 0, 0);
@@ -915,10 +875,11 @@ export const Island = GObject.registerClass({
         this._stage.set_position(this._stageX, 0);
         this._stage.set_size(Math.ceil(width), Math.ceil(height));
         if (this._monitor) {
-            const exact = this._bodyLeft(outerWidth);
+            const {x, y, width: monitorWidth} = this._monitor;
+            const exact = x + (monitorWidth - outerWidth) / 2;
             this._islandX = Math.round(exact);
             this._islandFraction = exact - this._islandX;
-            this.set_position(this._islandX, this._monitor.y);
+            this.set_position(this._islandX, y);
         }
         // A hidden view is placed as it shows.
         for (const view of this._views) {
@@ -927,6 +888,8 @@ export const Island = GObject.registerClass({
         }
         this._backdropShape = {outerWidth, height, margin, width};
         this._placeBackdrop();
+        if (this._view?.followsRoom)
+            this._view.syncRoom(Math.ceil(width), !this._springs.every(spring => spring.settled));
         this._syncShape();
         this._syncViews(room);
         this._queueGlow();
@@ -1068,12 +1031,13 @@ export const Island = GObject.registerClass({
             return;
         const {outerWidth, height, margin, width} = this._backdropShape;
         const {top, radius, crown, gap} = this._box(height);
+        const {x: monitorX, width: monitorWidth} = this._monitor;
         // In whole pixels, as the island is placed (see `_sync`). A pill's glass starts below its gap. Drawn up by
         // auto-hide, the glass stays where it rests, from the island's top, and only its shape goes up (`drop`): what
         // it blurs is then blurred once.
         const box = (outer, tall, above) => {
             const y = this._lift ? 0 : Math.floor(Math.min(above, tall));
-            return {x: Math.round(this._bodyLeft(outer)), y, width: Math.ceil(outer),
+            return {x: Math.round(monitorX + (monitorWidth - outer) / 2), y, width: Math.ceil(outer),
                 height: Math.max(0, Math.ceil(tall) - y)};
         };
         const pill = this._restGap !== null;

@@ -43,7 +43,7 @@ while Isle runs (Text Size, a display, its scale), the island is built anew at t
 |---|---|---|---|---|
 | Compact | as wide as it shows, at least 140 (the clock alone) × B | 10 | 7 | Clock, centred; one sign each side (first activity left; a second activity's sign or what goes with the first right), privacy dots after it |
 | Compact, hanging | as wide as it shows, at least 152 × (P + 30; Settings 24–40) | 16 | 10 | As above |
-| Peek (alert) | fits its content, up to 380 wide × (P + 50); 50 high off a black bar; 9 px round the badge above, below and on its left; words, the value or a button end 14 px from the right edge, clear of the corner's curve | a third of its height (17 at 50); a pill's 28 | 13 | Badge · title/subtitle (a notification's words on up to two lines) · value, level bar or button, centred |
+| Peek (alert) | fits its content, up to 380 wide × (P + 50); 50 high off a black bar; 9 px round the badge above, below and on its left; words, the value or a button end 14 px from the right edge, clear of the corner's curve | 18, however tall it grows (a command to confirm, a long answer), its glow on the same outline; a pill's 28 | 13 | Badge · title/subtitle (a notification's words on up to two lines) · value, level bar or button, centred |
 | Peek with buttons | fits its words up to 440, its buttons whole up to 560; buttons that don't fit go on to a line below; 16 px round one lit along its edges | 28 | 13 | Badge · title/subtitle · code · small buttons under the words, from the left |
 | Expanded | at least 600 × (P + 170) on every page; wider when its tabs and status need room (about 650 with the usual tabs); 720 for lyrics. With Settings → Island → Size on Large, 720 wide (840 for lyrics) × (P + 230): every page 210 tall, each laid out for the room (the cover and the timer's ring 146 px, the month's days 24 px (22 with six weeks), more rows of notifications and reminders, the call's window copy larger), the type 12% larger (see Size, below) and the clipboard's cards as tall as the page leaves them (170 × 166) | 32 | 22 | Header row (tabs) · page, 20 px in from the sides and the bottom |
 
@@ -259,29 +259,6 @@ with the wheel or touchpad and never show a scrollbar.
 
 ## 4. Closed island
 
-- Vitals' values (GNOME, with the Vitals extension): the closed island's right end, before the battery and network
-  icons, can show the first two values Vitals shows in its bar button (Settings → Pages → Vitals on the closed island).
-  *Over a limit* (the default) shows a value only while it is at or over its limit, in red: percentages at 90 % or more,
-  temperatures at 85 °C or more (both set in Settings; a Fahrenheit reading is compared in °F). It clears 5 points (3 °C)
-  under its limit once it has been over for at least 10 s, so it does not flicker. *Always* shows the first two values;
-  *Never* none. Each is an icon and a short number ("55°C"), fading in as an alert does. On a crowded pill (the 380 px
-  budget) they are dropped first, before the battery's %. The values are read from Vitals' own labels: Isle reads no
-  sensor, so the sensors, units and update time are Vitals' choice.
-- Corner islands (GNOME): Settings → Pages puts each closed-island item (Vitals, battery, network, clock, privacy dots)
-  in the centre island or in a pill at the top-left or top-right corner, 12 px from the screen's edge and centered
-  vertically on the centre island's notch. By default Vitals is alone in the top-right one and the top-left one is empty; an
-  island with nothing to show is hidden and takes no pointer, the centre one never is. A side island is always a pill,
-  with the centre island's fill, edge and glass; it is vertically centered on the notch's visible body and never moves
-  or resizes the centre island. A click opens it on its own with the centre
-  island's morph, its outer edge pinned to the corner throughout: a header row with one icon per item it holds (even
-  for one), and below it the chosen item (a click on an item opens on that one, on the pill's background on the
-  first). Vitals shows every reading, each with its icon, name and value, over-limit ones in red, live; battery its
-  charge and state, network its connection, clock the time and date, privacy what is in use. An item that has no data
-  shows a short line. Its width and height follow the content, scrolling past the maximum. At most one island is open:
-  opening one closes the other. Escape, a click outside or on the pill, or the pointer leaving (as for the centre
-  island) closes it; it opens on a click even with Open on hover. All islands share auto-hide: one wait, and the
-  pointer on any of them reveals all; an open one never hides. The side islands follow the display the centre island
-  is on. Other displays show copies without Vitals, which only show and never open.
 - Where it is: on the main display, in its top bar; or (Settings) on the display of the window in use,
   moving there once closed; or (Settings) on every display. A display without the top bar has the island
   hang from its top edge, with a header of its own when open, and GNOME's clock comes back to the main top
@@ -400,7 +377,7 @@ sides so it stays centred. The Call tab, its phone in green, only shows during a
 Devices tab only while a Bluetooth device is connected. The Call tab always comes first; the others are
 in Isle's order (Music, Notifications, Timer, Reminders, Shelf, Calendar, Apps, Devices, Usage) unless
 Settings → Pages → Tabs moves them: its arrows move a tab left or right, at once, the open page staying
-open, and Reset Order puts Isle's order back. Settings → Pages also orders the header's items, the Quick Settings tiles and footer buttons, and the tray's items the same way. Ctrl+1–9 and Ctrl+Tab follow the order shown. Scrolling or swiping over the header changes
+open, and Reset Order puts Isle's order back. Ctrl+1–9 and Ctrl+Tab follow the order shown. Scrolling or swiping over the header changes
 the page (see §3).
 
 Pages sit 20 px in from the island's sides and from its bottom (cards' 12 px corners concentric with
@@ -520,9 +497,11 @@ on its own as a notification comes or goes, and a title or text longer than
 500 characters is cut before it is laid out. Click a card to open
 it (the island closes). Opening the page marks them seen. Empty: a bell,
 "No notifications · You're all caught up". With Settings → Alerts → Taller page (off by default, #94) the page
-is three cards taller than the others (327; 399 on Large), so it ends on as much of the next card as theirs, the
+is up to three cards taller than the others (327; 399 on Large), so it ends on as much of the next card as theirs, the
 island growing at its bottom as the page comes and back as another opens; never past the middle of its display,
-so on a small one it grows by fewer whole cards (two at 1280 × 720 with the notch in the bar), or none. Each page
+so on a small one it grows by fewer whole cards (two at 1280 × 720 with the notch in the bar), or none. Under it,
+Only as tall as needed (on by default) grows it only by the cards its notifications fill, as tall as the other pages
+with few; off, it is always at its tallest. Each page
 is laid out at its own height from the top as the pages slide: the one coming in (or going out) stays where it rests
 while only the island's shape grows or shrinks round it.
 
@@ -768,16 +747,6 @@ account's calendar; with no account, Isle's own. The assistant adds to the
 same one. When the account can't be reached the event is kept in Isle and
 the field says "Saved in Isle instead" a moment.
 
-**Weather** on the Calendar page, off until Settings → Calendar and Timer → Weather is on (it is the one thing on
-this page that goes online: the library GNOME Weather uses asks Met.no, NWS and METAR for the first place GNOME Weather
-lists, at once, every 30 minutes, and when the page opens with older data; nothing is asked while it is off). On, the
-day's header has a button with the sky's sign and the temperature. It swaps the events for that place's name, the
-weather now (sign, temperature, the sky, "Feels like", today's high and low), the next six hours (hour, sign,
-temperature) and five days (Today, then weekdays, with sign, low and high), scrolling when the page is too short for
-them. A click on the button again, picking a day, or the field's calendars brings back the events. With no place in GNOME
-Weather the page says to add one; data older than an hour says when it was fetched, older than three hours is not shown.
-The unit follows GNOME's setting unless Settings sets Celsius or Fahrenheit.
-
 **Apps** (title "App Usage"): where the time went. Off until its switch in
 Settings → Pages → Tabs is on; off, nothing is timed and the page has no tab. On the
 left the title, then how long the period's apps were in front ("2h 34m
@@ -801,6 +770,16 @@ clears them.
 switch in Settings → Pages → Tabs is on; then its tab (headphones) shows only while
 a device is connected, and goes with the last one (the island moves to the
 next page if it was open). A card per device, every card alike, in the order
+**Weather** on the Calendar page, off until Settings → Calendar and Weather → Weather is on (it is the one thing on
+this page that goes online: the library GNOME Weather uses asks Met.no, NWS and METAR for the first place GNOME Weather
+lists, at once, every 30 minutes, and when the page opens with older data; nothing is asked while it is off). On, the
+day's header has a button with the sky's sign and the temperature. It swaps the events for that place's name, the
+weather now (sign, temperature, the sky, "Feels like", today's high and low), the next six hours (hour, sign,
+temperature) and five days (Today, then weekdays, with sign, low and high), scrolling when the page is too short for
+them. A click on the button again, picking a day, or the field's calendars brings back the events. With no place in GNOME
+Weather the page says to add one; data older than an hour says when it was fetched, older than three hours is not shown.
+The unit follows GNOME's setting unless Settings sets Celsius or Fahrenheit.
+
 they connected: the device's icon (Isle's own for headphones, a speaker, a
 mouse, a keyboard, a controller…; Bluetooth's for a kind it has none for) in
 white on a 32 px grey tile, 10 px from the card's edge (8 px corners within the
@@ -820,12 +799,16 @@ moves that card's fill and number): nothing is asked, polled or timed for the
 page, open or not.
 
 **Usage** (only with an AI plan found): how much of each plan's limits is used (Claude, ChatGPT, Grok,
-Antigravity when turned on, OpenCode Go, and Kiro), in the order of Settings → AI Usage → Order (Isle's own:
-Claude, ChatGPT, Grok, Antigravity, OpenCode Go, Kiro). OpenCode Go uses its documented HTTPS usage API with
-the Go key from OpenCode's auth file only, when the page opens. Kiro is asked through its official CLI's
-documented non-interactive `/usage` command; percentage values are shown only when reported in a recognizable
-form. GitHub Copilot is not included because its documented billing API needs additional GitHub token permission
-and does not report a plan quota. Antigravity (off by default) is a card for each of its pools agy lists for the plan: Gemini,
+Antigravity when turned on, OpenCode Go, Qwen Code's plans and Kiro), in the order of Settings → AI Usage → Order
+(Isle's own: Claude, ChatGPT, Grok, Antigravity, OpenCode, Qwen Code, Kiro). OpenCode shows Go's 5-hour, weekly and
+monthly limits, read with `opencode` or Go's usage API and its key; Qwen Code shows a Token Plan's or Coding Plan's
+5-hour, weekly and monthly quota, read with the Bailian CLI (`bl`) when Qwen Code's settings point at one. Both
+are read every 5 minutes at most, every 15 after a failure. Without `bl`, or signed out of it, Qwen Code's card
+says how to sign in: with `bl auth login --oauth`, the sign-in `bl` renews by itself (one made with `--console`
+runs out after a day). Kiro is asked through its official CLI's documented non-interactive `/usage` command when
+the page opens; percentage values are shown only when reported in a recognizable form. GitHub Copilot is not
+included because its documented billing API needs additional GitHub token permission and does not report a plan
+quota. Antigravity (off by default) is a card for each of its pools agy lists for the plan: Gemini,
 Claude and GPT, and Argon, named so, with "Antigravity" as the plan and its logo; agy says what is left, the
 card what is used, as on every card. It is read with `agy --print /usage` only when the page opens, at most
 every 30 minutes. Turned on but not readable now (signed out, agy not installed, the assistant off), its card
@@ -845,6 +828,16 @@ With every plan on the page a limit is 12 px type over its bar. When it resets s
 "2h 15m") only with room: with two plans, or on a Large island; under the bar in a row, before the share
 in a column. A plan's bars keep its colour and turn red from the second warning's share, as its number does.
 Nothing scrolls, and scrolling over the page does nothing.
+
+**System** (only with its switch on, in Settings → Pages): a line each for CPU, memory, GPU and network, each with its
+own switch there: its name, a bar coloured by its load and a value (CPU, memory and GPU as a share, the CPU with its
+temperature where a sensor tells it, memory with what is used of the total; network as download and upload speeds,
+with no bar). They are read from `/proc/stat`, `/proc/meminfo`, `/proc/net/dev`, the processor's hwmon or thermal
+sensor, and the GPU's own counters: AMD's `gpu_busy_percent`, Intel's sleep counter (rc6) or else its frequency (an
+estimate), or `nvidia-smi` where NVIDIA's driver is loaded. Every 1 to 10 seconds (Settings → Pages → System
+Monitor), only while the page is open, the first reading once the page has slid in; closed, nothing is read, and a
+reopened row keeps its last value until the new one. A GPU no source reads says "Not supported", dimmed; with every
+line off, the page says so.
 
 ## 6. Alerts
 
@@ -1042,7 +1035,9 @@ pointer leaves; a click keeps it open, Esc putting it back.
 
 The island replaces GNOME's banners and its calendar drop-down while the
 extension runs, so nothing shows twice (hovering opens Notifications; Super+V
-opens the island's Calendar page instead of the drop-down). Rules
+opens the island's Calendar page instead of the drop-down). It stays on through the lock screen, showing nothing
+there, so notifications that came while it was locked wait for the island and arrive in its list, not as GNOME's
+own banners at unlocking (#106). Rules
 match GNOME's: low-urgency and already-seen notifications never pop up, and
 apps whose banners are turned off in Settings stay quiet. Do Not Disturb is
 GNOME's own setting, so it stays in sync with Quick Settings; while it is on,
